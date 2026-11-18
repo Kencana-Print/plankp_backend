@@ -111,9 +111,12 @@ const serializeRealisasi = (item, req) => {
     if (plain.real_foto && typeof plain.real_foto === "string") {
         const raw = plain.real_foto.trim();
         if (raw && !raw.startsWith("http://") && !raw.startsWith("https://")) {
-            const host = req ? `${req.protocol}://${req.get("host")}` : "";
+            const proto = (req && req.headers["x-forwarded-proto"]) || (req && req.protocol) || "https";
+            const host = req ? `${proto}://${req.get("host")}` : "";
             const cleanPath = raw.startsWith("/") ? raw : `/public/image/realisasi/${raw}`;
             plain.real_foto = host ? `${host}${cleanPath}` : cleanPath;
+        } else if (raw && raw.startsWith("http://pkp.manksi.com")) {
+            plain.real_foto = raw.replace("http://pkp.manksi.com", "https://pkp.manksi.com");
         }
     }
     return plain;
@@ -393,7 +396,7 @@ const getOne = async (req, res, next) => {
             real_ttd_at: row.real_ttd_at,
             real_approved_at: row.real_approved_at,
             real_foto: row.real_foto
-                ? `${req.protocol}://${req.get("host")}/public/image/realisasi/${row.real_foto}`
+                ? `${(req && req.headers["x-forwarded-proto"]) || req.protocol}://${req.get("host")}/public/image/realisasi/${row.real_foto}`
                 : null,
             jadwal: {
                 jdw_id: row.real_jadwal_id,
@@ -981,7 +984,8 @@ const uploadFoto = async (req, res, next) => {
         real.real_foto = standardizedFilename;
         await real.save();
 
-        const fileUrl = `${req.protocol}://${req.get("host")}/public/image/realisasi/${standardizedFilename}`;
+        const proto = (req && req.headers["x-forwarded-proto"]) || req.protocol || "https";
+        const fileUrl = `${proto}://${req.get("host")}/public/image/realisasi/${standardizedFilename}`;
         return response.ok(
             res,
             { real_foto: fileUrl },

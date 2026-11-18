@@ -20,6 +20,7 @@ const monitoringDivisiRoutes = require("./routes/monitoringDivisi.route");
 const voucherRoutes = require("./routes/voucher.route");
 
 const app = express();
+app.set("trust proxy", 1); // Membaca header X-Forwarded-Proto dari Nginx (HTTPS)
 app.disable("etag"); // Memaksa server mengirim data 200 beserta payload data json lengkap
 
 app.use(
