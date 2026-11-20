@@ -18,9 +18,51 @@ const { parsePagination, buildMeta } = require("../utils/pagination");
 const { getWeekNumber: getWeekNumberUtil } = require("../utils/date-helper");
 const { compressImageToTargetSize } = require("../utils/imageCompressor");
 const {
+    uploadToS3,
+    deleteFromS3,
+    getS3Url,
+    isS3Configured,
+} = require("../utils/s3");
+const {
     getEffectiveScheduleDatesInMonth,
     getHolidaysForMonth,
 } = require("./system.controller");
+
+const localUploadDir = path.join(__dirname, "../../public/image/realisasi");
+
+/**
+ * Resolusi hybrid URL foto realisasi:
+ * 1. Jika sudah full URL (misal S3 atau CDN sebelumnya) -> pertahankan
+ * 2. Jika file fisik masih ada di disk lokal server -> sajikan via host lokal
+ * 3. Jika file sudah dipindah/tidak ada di lokal -> sajikan via Object Storage S3
+ */
+const resolveRealFotoUrl = (rawFoto, req) => {
+    if (!rawFoto || typeof rawFoto !== "string") return null;
+    const raw = rawFoto.trim();
+    if (!raw) return null;
+
+    if (raw.startsWith("http://pkp.manksi.com")) {
+        return raw.replace("http://pkp.manksi.com", "https://pkp.manksi.com");
+    }
+    if (raw.startsWith("http://") || raw.startsWith("https://")) {
+        return raw;
+    }
+
+    const filename = path.basename(raw);
+    const localFilePath = path.join(localUploadDir, filename);
+
+    if (fs.existsSync(localFilePath)) {
+        const proto =
+            (req && req.headers["x-forwarded-proto"]) ||
+            (req && req.protocol) ||
+            "https";
+        const host = req ? `${proto}://${req.get("host")}` : "";
+        const cleanPath = `/public/image/realisasi/${filename}`;
+        return host ? `${host}${cleanPath}` : cleanPath;
+    }
+
+    return getS3Url(filename);
+};
 
 const isAdminUser = (req) =>
     String(req.user?.user_jabatan || "").toLowerCase() === "admin";
@@ -108,16 +150,8 @@ const serializeRealisasi = (item, req) => {
                 (left, right) => (left.hc_ct_id || 0) - (right.hc_ct_id || 0),
             );
     }
-    if (plain.real_foto && typeof plain.real_foto === "string") {
-        const raw = plain.real_foto.trim();
-        if (raw && !raw.startsWith("http://") && !raw.startsWith("https://")) {
-            const proto = (req && req.headers["x-forwarded-proto"]) || (req && req.protocol) || "https";
-            const host = req ? `${proto}://${req.get("host")}` : "";
-            const cleanPath = raw.startsWith("/") ? raw : `/public/image/realisasi/${raw}`;
-            plain.real_foto = host ? `${host}${cleanPath}` : cleanPath;
-        } else if (raw && raw.startsWith("http://pkp.manksi.com")) {
-            plain.real_foto = raw.replace("http://pkp.manksi.com", "https://pkp.manksi.com");
-        }
+    if (plain.real_foto) {
+        plain.real_foto = resolveRealFotoUrl(plain.real_foto, req);
     }
     return plain;
 };
@@ -395,9 +429,7 @@ const getOne = async (req, res, next) => {
             real_ttd_data: row.real_ttd_data,
             real_ttd_at: row.real_ttd_at,
             real_approved_at: row.real_approved_at,
-            real_foto: row.real_foto
-                ? `${(req && req.headers["x-forwarded-proto"]) || req.protocol}://${req.get("host")}/public/image/realisasi/${row.real_foto}`
-                : null,
+            real_foto: resolveRealFotoUrl(row.real_foto, req),
             jadwal: {
                 jdw_id: row.real_jadwal_id,
                 jdw_judul: row.jdw_judul,
@@ -930,19 +962,19 @@ const uploadFoto = async (req, res, next) => {
             );
         }
 
-        // Hapus foto lama jika ada
+        // Hapus foto lama jika ada (dari lokal maupun S3)
         if (real.real_foto) {
-            const oldFilePath = path.join(
-                __dirname,
-                "../../public/image/realisasi",
-                real.real_foto,
-            );
+            const oldFilename = path.basename(real.real_foto);
+            const oldFilePath = path.join(localUploadDir, oldFilename);
             if (fs.existsSync(oldFilePath)) {
                 try {
                     fs.unlinkSync(oldFilePath);
                 } catch (e) {
-                    console.error("Gagal menghapus file lama:", e.message);
+                    console.error("Gagal menghapus file lama lokal:", e.message);
                 }
+            }
+            if (isS3Configured) {
+                await deleteFromS3(oldFilename);
             }
         }
 
@@ -968,9 +1000,8 @@ const uploadFoto = async (req, res, next) => {
         const ext = path.extname(req.file.filename).toLowerCase() || ".jpg";
         const standardizedFilename = `${teknisiName}_${tgl}_${invName}_${Date.now()}${ext}`;
 
-        const uploadDir = path.join(__dirname, "../../public/image/realisasi");
-        const tempFilePath = path.join(uploadDir, req.file.filename);
-        const finalFilePath = path.join(uploadDir, standardizedFilename);
+        const tempFilePath = path.join(localUploadDir, req.file.filename);
+        const finalFilePath = path.join(localUploadDir, standardizedFilename);
 
         // Ubah nama file temp ke nama standar
         if (fs.existsSync(tempFilePath)) {
@@ -980,12 +1011,33 @@ const uploadFoto = async (req, res, next) => {
         // Kompres gambar otomatis hingga maksimal 10 KB sebelum disimpan
         await compressImageToTargetSize(finalFilePath, 10);
 
+        let fileUrl;
+        if (isS3Configured) {
+            fileUrl = await uploadToS3(
+                finalFilePath,
+                standardizedFilename,
+                "image/jpeg",
+            );
+            // Hapus berkas fisik lokal setelah sukses terunggah ke S3
+            if (fs.existsSync(finalFilePath)) {
+                try {
+                    fs.unlinkSync(finalFilePath);
+                } catch (e) {
+                    console.error("Gagal membersihkan berkas temp lokal:", e.message);
+                }
+            }
+        } else {
+            const proto =
+                (req && req.headers["x-forwarded-proto"]) ||
+                req.protocol ||
+                "https";
+            fileUrl = `${proto}://${req.get("host")}/public/image/realisasi/${standardizedFilename}`;
+        }
+
         // Simpan nama file standar ke database
         real.real_foto = standardizedFilename;
         await real.save();
 
-        const proto = (req && req.headers["x-forwarded-proto"]) || req.protocol || "https";
-        const fileUrl = `${proto}://${req.get("host")}/public/image/realisasi/${standardizedFilename}`;
         return response.ok(
             res,
             { real_foto: fileUrl },
@@ -993,13 +1045,9 @@ const uploadFoto = async (req, res, next) => {
         );
     } catch (err) {
         if (req.file) {
-            const newFilePath = path.join(
-                __dirname,
-                "../../public/image/realisasi",
-                req.file.filename,
-            );
-            if (fs.existsSync(newFilePath)) {
-                fs.unlinkSync(newFilePath);
+            const tempFilePath = path.join(localUploadDir, req.file.filename);
+            if (fs.existsSync(tempFilePath)) {
+                fs.unlinkSync(tempFilePath);
             }
         }
         next(err);

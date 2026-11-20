@@ -1,32 +1,33 @@
 {
-  "name": "plan_kp_backend",
-  "version": "1.0.0",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "nodemon src/index.js",
-    "start": "node src/index.js",
-    "db:sync": "node seeders/sync.js",
-    "seed": "node seeders/seed_plan_user.js && node seeders/seed_plan_jenis.js && node seeders/seed_plan_inventaris.js && node seeders/seed_plan_jadwal.js && node seeders/seed_checklist_template.js && node seeders/seed_plan_realisasi.js && node seeders/seed_plan_hasil_checklist.js",
-    "db:init": "npm run db:sync && npm run seed"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "description": "",
-  "dependencies": {
-    "bcryptjs": "^3.0.3",
-    "cors": "^2.8.6",
-    "dotenv": "^17.3.1",
-    "exceljs": "^4.4.0",
-    "express": "^5.2.1",
-    "jsonwebtoken": "^9.0.3",
-    "multer": "^2.1.1",
-    "mysql2": "^3.19.1",
-    "sequelize": "^6.37.8",
-    "sharp": "^0.35.3"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.14"
-  }
+    "name": "plan_kp_backend",
+    "version": "1.0.0",
+    "main": "index.js",
+    "scripts": {
+        "test": "echo \"Error: no test specified\" && exit 1",
+        "dev": "nodemon src/index.js",
+        "start": "node src/index.js",
+        "db:sync": "node seeders/sync.js",
+        "seed": "node seeders/seed_plan_user.js && node seeders/seed_plan_jenis.js && node seeders/seed_plan_inventaris.js && node seeders/seed_plan_jadwal.js && node seeders/seed_checklist_template.js && node seeders/seed_plan_realisasi.js && node seeders/seed_plan_hasil_checklist.js",
+        "db:init": "npm run db:sync && npm run seed"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "description": "",
+    "dependencies": {
+        "@aws-sdk/client-s3": "^3.1173.0",
+        "bcryptjs": "^3.0.3",
+        "cors": "^2.8.6",
+        "dotenv": "^17.3.1",
+        "exceljs": "^4.4.0",
+        "express": "^5.2.1",
+        "jsonwebtoken": "^9.0.3",
+        "multer": "^2.1.1",
+        "mysql2": "^3.19.1",
+        "sequelize": "^6.37.8",
+        "sharp": "^0.35.3"
+    },
+    "devDependencies": {
+        "nodemon": "^3.1.14"
+    }
 }
