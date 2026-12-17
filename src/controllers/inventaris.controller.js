@@ -70,7 +70,21 @@ const getAll = async (req, res, next) => {
         const { jenis, q, aktif, pabrik } = req.query;
         const where = {};
         if (jenis) where.inv_jenis_id = jenis;
-        if (aktif !== undefined) where.inv_is_active = aktif === "true" ? 1 : 0;
+        // Status efektif: inventaris dianggap aktif hanya jika inv_is_active=1 DAN jenisnya aktif.
+        // Nilai inv_is_active di DB tidak diubah, supaya mengaktifkan jenis lagi tidak
+        // ikut mengaktifkan unit yang sengaja dinonaktifkan.
+        if (aktif !== undefined) {
+            where[Op.and] = [
+                aktif === "true"
+                    ? { inv_is_active: 1, "$jenis.jenis_is_active$": 1 }
+                    : {
+                          [Op.or]: [
+                              { inv_is_active: 0 },
+                              { "$jenis.jenis_is_active$": 0 },
+                          ],
+                      },
+            ];
+        }
         if (pabrik) {
             const pabrikList = pabrik.split(",").map((p) => p.trim()).filter(Boolean);
             if (pabrikList.length > 0) {
@@ -82,7 +96,7 @@ const getAll = async (req, res, next) => {
             {
                 model: Jenis,
                 as: "jenis",
-                attributes: ["jenis_nama", "jenis_kategori"],
+                attributes: ["jenis_nama", "jenis_kategori", "jenis_is_active"],
                 where: req.adminScope ? { jenis_kategori: req.adminScope } : undefined,
             },
         ];
@@ -290,6 +304,18 @@ const toggleAktif = async (req, res, next) => {
         const data = await Inventaris.findByPk(req.params.id);
         if (!data)
             return response.error(res, "Inventaris tidak ditemukan", 404);
+        if (!data.inv_is_active) {
+            const jenisAktif = await Jenis.findOne({
+                where: { jenis_id: data.inv_jenis_id, jenis_is_active: 1 },
+            });
+            if (!jenisAktif) {
+                return response.error(
+                    res,
+                    "Jenis inventaris nonaktif. Aktifkan jenis terlebih dahulu.",
+                    400,
+                );
+            }
+        }
         data.inv_is_active = data.inv_is_active ? 0 : 1;
         await data.save();
 
